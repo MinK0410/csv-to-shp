@@ -1928,11 +1928,51 @@ function surveyDateForCell(sourceCell,date){
 function surveyMaxPopulatedRow(ws){
  let max=0;for(let i=1;i<=ws.rowCount;i++)if(surveyRowHasValues(ws.getRow(i)))max=i;return max
 }
+function surveyTranslateFormula(formula,rowOffset){
+ if(!rowOffset)return formula;
+ const masked=formula.split(''),quotes=new Set(['"',"'"]);
+ let quote=null;
+ for(let i=0;i<masked.length;i++){
+  const char=formula[i];
+  if(quote){
+   masked[i]=' ';
+   if(char===quote){
+    if(formula[i+1]===quote){masked[++i]=' ';continue}
+    quote=null
+   }
+  }else if(quotes.has(char)){quote=char;masked[i]=' '}
+ }
+ const reference=/(^|[^A-Za-z0-9_.])(\$?)([A-Za-z]{1,3})(\$?)(\d+)(?![A-Za-z0-9_(])/g;
+ const maskedFormula=masked.join('');
+ let translated='',cursor=0,match;
+ while((match=reference.exec(maskedFormula))!==null){
+  const [token,boundary,columnAbsolute,column,rowAbsolute,rowText]=match,index=match.index;
+  let columnNumber=0;
+  for(const char of column.toUpperCase())columnNumber=columnNumber*26+char.charCodeAt(0)-64;
+  const row=Number(rowText);
+  const original=formula.slice(index,index+token.length),originalBoundary=original.slice(0,boundary.length);
+  let replacement=original;
+  if(columnNumber<=16384&&row>=1&&row<=1048576&&!rowAbsolute){
+   const translatedRow=row+rowOffset;
+   replacement=translatedRow<1||translatedRow>1048576?'#REF!':`${originalBoundary}${columnAbsolute}${column}${rowAbsolute}${translatedRow}`
+  }
+  translated+=formula.slice(cursor,index)+replacement;
+  cursor=index+token.length
+ }
+ return translated+formula.slice(cursor)
+}
 function surveyCopyRow(ws,sourceNo,targetNo,clearValues=false){
  const source=ws.getRow(sourceNo),target=ws.getRow(targetNo),maxCol=Math.max(ws.columnCount,source.cellCount);
  for(let col=1;col<=maxCol;col++){
   const from=source.getCell(col),to=target.getCell(col);
-  to.value=clearValues?null:surveyClone(from.value);
+  const value=from.value;
+  if(clearValues)to.value=null;
+  else if(value&&typeof value==='object'&&(value.formula||value.sharedFormula)){
+   const formula=from.formula;
+   if(typeof formula!=='string')throw new Error(`행 ${sourceNo}의 ${from.address} 수식을 안전하게 복사할 수 없습니다.`);
+   to.value={formula:surveyTranslateFormula(formula,targetNo-sourceNo)};
+   if(Object.prototype.hasOwnProperty.call(value,'result'))to.value.result=surveyClone(value.result)
+  }else to.value=surveyClone(value);
   to.style=surveyClone(from.style);
   if(from.numFmt)to.numFmt=from.numFmt;
  }
